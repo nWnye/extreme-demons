@@ -52,7 +52,7 @@ body::before{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;ba
 .num{font:500 30px/1.1 var(--serif);letter-spacing:-.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .first .num{font-weight:700;font-size:56px;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
 .lbl{color:var(--muted);font-size:13px;margin-top:8px}
-.strip2>div{flex:1 1 280px}.sub{color:var(--dim);font-size:12px;margin-top:6px;min-height:1em}
+.strip2>div{flex:1 1 220px}.sub{color:var(--dim);font-size:12px;margin-top:6px;min-height:1em}
 .level{scroll-margin-top:92px}
 
 /* bento */
@@ -192,6 +192,7 @@ footer{padding:80px 20px 44px;text-align:center;color:var(--dim);font-size:12px}
     <div><div class="num" id="longestGap">-</div><div class="lbl">Longest time between completions</div><div class="sub" id="longestGapSub"></div></div>
     <div><div class="num" id="mostDay">-</div><div class="lbl">Most completions in a single day</div><div class="sub" id="mostDaySub"></div></div>
     <div><div class="num" id="top500">-</div><div class="lbl">AREDL top 500 demons</div></div>
+    <div><div class="num" id="aredlPoints">-</div><div class="lbl">Total AREDL list points</div><div class="sub" id="aredlPointsSub"></div></div>
   </section>
 
 
@@ -282,17 +283,41 @@ function formatDatabaseDate(s) {
 function parseDate(s) { return new Date(s.replace(/(\d+)(st|nd|rd|th)/i, "$1")); }
 
 /* ---------- AREDL ranks (live) ---------- */
-let aredlMap = {};
+let aredlMap = {}, aredlPts = {};
 async function loadAredl() {
   try {
     const c = JSON.parse(localStorage.getItem("aredl") || "null");
-    if (c && Date.now() - c.t < 36e5) { aredlMap = c.m; return; }
+    if (c && c.v === 2 && c.p && Date.now() - c.t < 36e5) { aredlMap = c.m; aredlPts = c.p; return; }
     const r = await fetch("https://api.aredl.net/v2/api/aredl/levels");
     if (!r.ok) throw r.status;
-    const m = {};
-    (await r.json()).forEach(x => { if (x.level_id != null) m[x.level_id] = x.position; });
-    aredlMap = m; localStorage.setItem("aredl", JSON.stringify({ t: Date.now(), m }));
+    const m = {}, p = {};
+    (await r.json()).forEach(x => {
+      if (x.level_id == null) return;
+      m[x.level_id] = x.position;
+      if (typeof x.points === "number") p[x.level_id] = x.points / 10; // API gives tenths (2283 = 228.3)
+    });
+    aredlMap = m; aredlPts = p; localStorage.setItem("aredl", JSON.stringify({ v: 2, t: Date.now(), m, p }));
   } catch (e) { console.warn("AREDL failed:", e); }
+}
+
+/* ---------- AREDL packs (bonus points for completing every level in a pack) ---------- */
+let aredlPacks = [];
+async function loadPacks() {
+  try {
+    const c = JSON.parse(localStorage.getItem("aredlPacks") || "null");
+    if (c && c.v === 1 && Date.now() - c.t < 36e5) { aredlPacks = c.k; return; }
+    const r = await fetch("https://api.aredl.net/v2/api/aredl/pack-tiers");
+    if (!r.ok) throw r.status;
+    const k = [];
+    (await r.json()).forEach(t => (t.packs || []).forEach(pk =>
+      k.push({ n: pk.name, p: pk.points / 10, ids: (pk.levels || []).map(x => x.level_id) })));
+    aredlPacks = k; localStorage.setItem("aredlPacks", JSON.stringify({ v: 1, t: Date.now(), k }));
+  } catch (e) { console.warn("AREDL packs failed:", e); }
+}
+// a pack counts only when EVERY level in it is on my completed list (matched by GD level ID)
+function completedPacks() {
+  const mine = new Set(levels.map(l => l.levelId).filter(id => id != null));
+  return aredlPacks.filter(pk => pk.ids.length && pk.ids.every(id => id != null && mine.has(id)));
 }
 
 async function loadLevels() {
@@ -308,7 +333,7 @@ async function loadLevels() {
   graphPoints = [...levels].sort((a, b) => a._d - b._d).map((level, i) => ({ date: level._d, count: i + 1, level }));
   [...new Set(levels.map(l => l.publisher))].sort((a, b) => a.localeCompare(b))
     .forEach(p => $("publisherFilter").add(new Option(p, p)));
-  await loadAredl();
+  await Promise.all([loadAredl(), loadPacks()]);
   updateStats(); updateLevelList(); animateGraph();
 }
 
@@ -487,6 +512,7 @@ function displayLevels(arr) {
           <div class="detail"><div class="detail-label">Furthest death</div><div class="detail-value">${esc(l.furthestDeath)}</div></div>
           <div class="detail"><div class="detail-label">Completed</div><div class="detail-value">${esc(l.date)}</div></div>
           ${aredlMap[l.levelId] ? `<div class="detail"><div class="detail-label">AREDL rank</div><div class="detail-value">#${aredlMap[l.levelId]}</div></div>` : ""}
+          ${aredlPts[l.levelId] != null ? `<div class="detail"><div class="detail-label">AREDL points</div><div class="detail-value">${aredlPts[l.levelId].toFixed(1)}</div></div>` : ""}
           <div class="detail notes"><div class="detail-label">Notes</div><div class="detail-value">${esc(l.notes) || "-"}</div></div>
         </div>
         ${embed ? `<div class="video-container" data-embed="${embed}" data-title="${esc(l.name)} completion video"></div>` : ""}
@@ -582,6 +608,14 @@ function updateStats() {
   $("mostDaySub").textContent = bestCount > 1 ? bestDay : "No two on the same day yet";
   const ranked = levels.map(l => aredlMap[l.levelId]).filter(r => r != null);
   countUp($("top500"), ranked.filter(r => r <= 500).length);
+  const lvlPts = levels.reduce((sum, l) => sum + (aredlPts[l.levelId] || 0), 0);
+  const packs = completedPacks(), packPts = packs.reduce((sum, pk) => sum + pk.p, 0);
+  const f1 = v => v.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  if (Object.keys(aredlPts).length) {
+    countUp($("aredlPoints"), Math.round((lvlPts + packPts) * 10), v => f1(v / 10));
+    const noId = levels.filter(l => l.levelId == null).length;
+    $("aredlPointsSub").textContent = [`Levels ${f1(lvlPts)}`, aredlPacks.length ? `Packs ${f1(packPts)} (${packs.length})` : "", noId ? `${noId} missing an ID` : ""].filter(Boolean).join(" · ");
+  }
   const best = fn => levels.reduce((b, l) => fn(l, b) ? l : b, levels[0]);
   const num = l => parseInt(l.enjoyment);
   const fav = best((l, b) => num(l) > num(b)), low = best((l, b) => num(l) < num(b));
