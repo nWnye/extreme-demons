@@ -205,6 +205,29 @@ document.addEventListener("keydown", e => {
 });
 
 /* ---------- data ---------- */
+/* ---------- AREDL ranks: the To-Do list is ordered by AREDL difficulty ---------- */
+let aredlMap = {};
+async function loadAredl() {
+  try {
+    const c = JSON.parse(localStorage.getItem("aredl") || "null");
+    if (c && c.m && Date.now() - c.t < 36e5) { aredlMap = c.m; return; }
+    const r = await fetch("https://api.aredl.net/v2/api/aredl/levels");
+    if (!r.ok) throw r.status;
+    const m = {}, p = {};
+    (await r.json()).forEach(x => {
+      if (x.level_id == null) return;
+      m[x.level_id] = x.position;
+      if (typeof x.points === "number") p[x.level_id] = x.points / 10;
+    });
+    aredlMap = m; localStorage.setItem("aredl", JSON.stringify({ v: 2, t: Date.now(), m, p }));
+  } catch (e) { console.warn("AREDL failed:", e); }
+}
+// hardest first; levels with no ID (or not on AREDL) go last, in their saved order
+function sortByAredl(arr) {
+  const pos = l => aredlMap[l.level_id] ?? Infinity;
+  return arr.map((l, i) => [l, i]).sort((a, b) => (pos(a[0]) - pos(b[0])) || (a[1] - b[1])).map(x => x[0]);
+}
+
 async function loadMainGoal() {
   const { data, error } = await supabaseClient.from("site_settings").select("main_goal_id").eq("id", 1).single();
   if (error) { console.error("Error loading main goal:", error); return; }
@@ -214,7 +237,8 @@ async function loadLevels() {
   await loadMainGoal();
   const { data, error } = await supabaseClient.from("todo_levels").select("*").order("sort_order", { ascending: true });
   if (error) { console.error("Error loading To-Do levels:", error); return; }
-  levels = data || [];
+  await loadAredl();
+  levels = sortByAredl(data || []);
   updateStats(); updateFeatured(); updateLevelList();
 }
 
@@ -248,6 +272,7 @@ function displayLevels(arr) {
       <div class="level-details"><div class="dw"><div class="details-inner">
         <div class="details-grid">
           <div class="detail"><div class="detail-label">Position</div><div class="detail-value">#${rank}</div></div>
+          ${aredlMap[l.level_id] ? `<div class="detail"><div class="detail-label">AREDL rank</div><div class="detail-value">#${aredlMap[l.level_id]}</div></div>` : ""}
           <div class="detail"><div class="detail-label">Progress</div><div class="detail-value">${prog}%</div></div>
           <div class="detail notes"><div class="detail-label">Notes</div><div class="detail-value">${esc(l.notes) || "-"}</div></div>
         </div>

@@ -275,8 +275,9 @@ function updateModeUI() {
 }
 function updateModalFields() {
   const c = completingId !== null || currentMode === "completed";
-  ["attemptsField", "enjoymentField", "furthestDeathField", "completedDateField", "aredlField"].forEach(i => $(i).style.display = c ? "" : "none");
+  ["attemptsField", "enjoymentField", "furthestDeathField", "completedDateField"].forEach(i => $(i).style.display = c ? "" : "none");
   $("progressField").style.display = c ? "none" : "";
+  $("difficultyRank").parentElement.style.display = c ? "" : "none"; $("difficultyRank").required = c;
   $("attempts").required = $("enjoyment").required = $("furthestDeath").required = $("completedDate").required = c;
   $("progress").required = !c;
   if (completingId !== null) $("modalTitle").textContent = "Mark as completed";
@@ -313,12 +314,37 @@ $("logoutButton").addEventListener("click", async () => {
   await supabaseClient.auth.signOut(); levels = []; mainGoalId = null; showLogin();
 });
 
+/* ---------- AREDL ranks: the To-Do list is ordered by AREDL difficulty ---------- */
+let aredlMap = {};
+async function loadAredl() {
+  try {
+    const c = JSON.parse(localStorage.getItem("aredl") || "null");
+    if (c && c.m && Date.now() - c.t < 36e5) { aredlMap = c.m; return; }
+    const r = await fetch("https://api.aredl.net/v2/api/aredl/levels");
+    if (!r.ok) throw r.status;
+    const m = {}, p = {};
+    (await r.json()).forEach(x => {
+      if (x.level_id == null) return;
+      m[x.level_id] = x.position;
+      if (typeof x.points === "number") p[x.level_id] = x.points / 10;
+    });
+    aredlMap = m; localStorage.setItem("aredl", JSON.stringify({ v: 2, t: Date.now(), m, p }));
+  } catch (e) { console.warn("AREDL failed:", e); }
+}
+// hardest first; levels with no ID (or not on AREDL) go last, in their saved order
+function sortByAredl(arr) {
+  const pos = l => aredlMap[l.level_id] ?? Infinity;
+  return arr.map((l, i) => [l, i]).sort((a, b) => (pos(a[0]) - pos(b[0])) || (a[1] - b[1])).map(x => x[0]);
+}
+
 /* load */
 async function loadLevels() {
   $("levelList").innerHTML = `<div class="msg">Loading levels...</div>`;
   const { data, error } = await supabaseClient.from(getCurrentTable()).select("*").order("sort_order", { ascending: true });
   if (error) { console.error(error); $("levelList").innerHTML = `<div class="msg err">Failed to load levels.</div>`; return; }
-  levels = data || []; updateStats(); renderLevels();
+  levels = data || [];
+  if (currentMode === "todo") { await loadAredl(); levels = sortByAredl(levels); }
+  updateStats(); renderLevels();
 }
 
 /* stats */
@@ -345,8 +371,8 @@ function actionButtons(l, i) {
   const star = currentMode === "todo"
     ? `<button class="ab ${mainGoalId === l.id ? "on" : ""}" title="${mainGoalId === l.id ? "Remove main goal" : "Set as main goal"}" onclick="setMainGoal(${l.id})">${mainGoalId === l.id ? "★" : "☆"}</button>` : "";
   return `<div class="actions">${star}${done}
-    <button class="ab" title="Move up" onclick="moveLevel(${l.id},-1)" ${i === 0 ? "disabled" : ""}>↑</button>
-    <button class="ab" title="Move down" onclick="moveLevel(${l.id},1)" ${i === levels.length - 1 ? "disabled" : ""}>↓</button>
+    ${currentMode === "todo" ? "" : `<button class="ab" title="Move up" onclick="moveLevel(${l.id},-1)" ${i === 0 ? "disabled" : ""}>↑</button>
+    <button class="ab" title="Move down" onclick="moveLevel(${l.id},1)" ${i === levels.length - 1 ? "disabled" : ""}>↓</button>`}
     <button class="ab" title="Edit" onclick="editLevel(${l.id})">✎</button>
     <button class="ab del" title="Delete" onclick="deleteLevel(${l.id})">×</button></div>`;
 }
@@ -358,7 +384,7 @@ function renderLevels() {
   f.forEach((l, k) => {
     const i = idxById.get(l.id), row = document.createElement("div"), done = currentMode === "completed";
     row.className = `level-row ${done ? "cr" : "tr"}`; row.style.setProperty("--i", Math.min(k, 14));
-    row.dataset.id = l.id; row.draggable = !t;
+    row.dataset.id = l.id; row.draggable = !t && done;
     const rank = `<div class="rank">${i + 1}</div>`;
     if (done) {
       row.innerHTML = `${rank}<div class="level-info"><div class="level-name">${escapeHtml(l.name)}</div><div class="publisher">by ${escapeHtml(l.publisher)}${l.level_id ? ` · ID ${l.level_id}` : ""}</div></div>
@@ -392,8 +418,9 @@ window.editLevel = function (id) {
   $("levelName").value = l.name; $("publisher").value = l.publisher;
   if (currentMode === "completed") {
     $("attempts").value = l.attempts ?? 0; $("enjoyment").value = l.enjoyment ?? 0;
-    $("furthestDeath").value = l.furthest_death ?? 0; $("completedDate").value = l.completed_date || ""; $("aredl").value = l.level_id ?? "";
+    $("furthestDeath").value = l.furthest_death ?? 0; $("completedDate").value = l.completed_date || "";
   } else $("progress").value = l.progress ?? 0;
+  $("aredl").value = l.level_id ?? "";
   $("video").value = l.video || ""; $("notes").value = l.notes || "";
   $("formMessage").textContent = ""; updateModalFields(); $("levelModal").style.display = "block";
 };
@@ -405,12 +432,12 @@ $("levelForm").addEventListener("submit", async e => {
   msg.textContent = "Saving...";
   const data = {
     name: $("levelName").value.trim(), publisher: $("publisher").value.trim(),
-    video: $("video").value.trim() || null, notes: $("notes").value.trim() || null
+    video: $("video").value.trim() || null, notes: $("notes").value.trim() || null,
+    level_id: $("aredl").value ? Number($("aredl").value) : null
   };
   if (completingId !== null || currentMode === "completed") Object.assign(data, {
     attempts: Number($("attempts").value), enjoyment: Number($("enjoyment").value),
-    furthest_death: Number($("furthestDeath").value), completed_date: $("completedDate").value,
-    level_id: $("aredl").value ? Number($("aredl").value) : null
+    furthest_death: Number($("furthestDeath").value), completed_date: $("completedDate").value
   });
   else data.progress = Number($("progress").value);
   const rankIn = Number($("difficultyRank").value);
@@ -431,6 +458,12 @@ $("levelForm").addEventListener("submit", async e => {
     const del = await supabaseClient.from("todo_levels").delete().eq("id", id);
     if (del.error) return fail(del.error);
     await Promise.all(levels.filter(l => l.id !== id).map((l, i) => l.sort_order === i + 1 ? null : supabaseClient.from("todo_levels").update({ sort_order: i + 1 }).eq("id", l.id)));
+  } else if (currentMode === "todo") {
+    // To-Do order comes from AREDL difficulty, so there is no rank to place; sort_order is just a fallback
+    const r = editingId !== null
+      ? await supabaseClient.from(table).update(data).eq("id", editingId)
+      : await supabaseClient.from(table).insert({ ...data, sort_order: Math.max(0, ...levels.map(l => l.sort_order || 0)) + 1 });
+    if (r.error) return fail(r.error);
   } else if (editingId !== null) {
     const cur = levels.findIndex(l => l.id === editingId);
     if (cur === -1) { msg.textContent = "Level not found."; return; }
@@ -489,7 +522,7 @@ window.completeLevel = async function (id) {
   const l = levels.find(x => x.id === id); if (!l) return;
   completingId = id; editingId = null; $("levelForm").reset();
   $("levelName").value = l.name; $("publisher").value = l.publisher;
-  $("video").value = l.video || ""; $("notes").value = l.notes || "";
+  $("video").value = l.video || ""; $("notes").value = l.notes || ""; $("aredl").value = l.level_id ?? "";
   $("completedDate").value = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
   const { count } = await supabaseClient.from("levels").select("id", { count: "exact", head: true });
   $("difficultyRank").value = (count ?? 0) + 1;
