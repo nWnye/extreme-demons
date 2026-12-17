@@ -138,6 +138,26 @@ footer{padding:80px 20px 44px;text-align:center;color:var(--dim);font-size:12px}
 @media(max-width:700px){.cr,.tr{grid-template-columns:40px minmax(0,1fr) auto;gap:10px}.s{display:none}.form-grid{grid-template-columns:1fr}.full{grid-column:auto}.controls{flex-direction:column}}
 @media(max-width:560px){.wrap{padding:0 14px}.socials{display:none}.topbar{padding-left:16px;padding-right:16px}.hero{padding-top:50px}.card{padding:20px}.modal{padding:12px}.ab{width:30px;height:30px}.badge{display:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.fi-item{border:1px solid var(--edge);border-radius:24px;background:var(--glass);transition:background .4s,border-color .4s,box-shadow .5s var(--e)}
+.fi-item:hover{background:rgba(180,220,255,.055);border-color:rgba(80,200,240,.22)}
+.fi-item.open{background:rgba(180,220,255,.06);border-color:rgba(80,200,240,.28);box-shadow:0 30px 60px -30px rgba(60,140,255,.35)}
+.fi-item .fi-row{grid-template-columns:56px minmax(0,1fr) 20px;border:none;background:transparent;cursor:pointer;user-select:none}
+.fi-item:nth-child(n+4) .rank{background:none;color:var(--dim)}
+.fi-arrow{color:var(--dim);text-align:center;transition:transform .6s var(--e),color .3s}
+.fi-item.open .fi-arrow{transform:rotate(180deg);color:var(--amber)}
+.fi-wrap{display:grid;grid-template-rows:0fr;visibility:hidden;transition:grid-template-rows .7s var(--e),visibility .7s}
+.fi-item.open .fi-wrap{grid-template-rows:1fr;visibility:visible}
+.fi-clip{overflow:hidden;min-height:0}
+.fi-detail{padding:4px 24px 26px 82px;opacity:0;transform:translateY(-8px);transition:opacity .5s var(--e),transform .7s var(--e)}
+.fi-item.open .fi-detail{opacity:1;transform:none;transition-delay:.12s}
+.fi-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.fi-box{padding:16px 18px;border-radius:18px;background:rgba(255,255,255,.035);border:1px solid var(--edge);min-width:0}
+.fi-box.wide{grid-column:1/-1}
+.fi-box span{display:block;color:var(--muted);font-size:12px}
+.fi-box b{display:block;margin-top:6px;font-weight:600;overflow-wrap:anywhere}
+.fi-box small{color:var(--muted)}
+.fi-video{width:100%;max-width:780px;aspect-ratio:16/9;margin-top:12px;border:0;border-radius:20px;background:#000;box-shadow:0 30px 70px -20px rgba(0,0,0,.8),0 0 0 1px var(--edge)}
+@media(max-width:700px){.fi-detail{padding:4px 16px 20px}.fi-grid{grid-template-columns:1fr 1fr}}
 </style>
 </head>
 <body>
@@ -185,6 +205,7 @@ footer{padding:80px 20px 44px;text-align:center;color:var(--dim);font-size:12px}
   <div class="mode-switch rv" style="--i:3">
     <button class="mode-button active" id="completedModeButton" type="button">Completed</button>
     <button class="mode-button" id="todoModeButton" type="button">To-Do</button>
+    <button class="mode-button" id="fiModeButton" type="button">Unbeaten in FI</button>
   </div>
 
   <section class="strip glow rv" style="--i:4">
@@ -199,6 +220,13 @@ footer{padding:80px 20px 44px;text-align:center;color:var(--dim);font-size:12px}
     <button class="primary" id="addButton" type="button">+ Add level</button>
   </div>
   <div class="level-list" id="levelList"></div>
+  <section id="fiPanel" style="display:none">
+    <div class="controls">
+      <div class="search-box"><div class="search-icon">⌕</div><input id="fiSearch" type="text" placeholder="Search unbeaten levels" autocomplete="off" aria-label="Search unbeaten levels"></div>
+    </div>
+    <p id="fiCount" style="margin:0 0 14px;color:var(--muted)"></p>
+    <div class="level-list" id="fiList"></div>
+  </section>
 </main>
 
 <div class="modal" id="levelModal">
@@ -576,6 +604,92 @@ checkSession();
 /* ashfall: skip entirely for reduced-motion users */
 if (matchMedia("(prefers-reduced-motion: reduce)").matches) $("ashfall").remove();
 else { const s = document.createElement("script"); s.src = "ashfall.js"; document.body.appendChild(s); }
+
+/* ---------- Unbeaten in Finland (AREDL) ---------- */
+let fiLevels = null, fiLoading = false, fiOpen = false;
+const FINLAND = 246; // ISO 3166-1 numeric
+const mainViews = () => [document.querySelector("#dashboard .strip"), $("search").closest(".controls"), $("levelList")];
+
+async function loadFi() {
+  if (fiLevels || fiLoading) return;
+  fiLoading = true; $("fiCount").textContent = ""; $("fiList").innerHTML = `<div class="msg">Loading from AREDL...</div>`;
+  try {
+    const get = async path => {
+      const r = await fetch("https://api.aredl.net/v2/api/aredl/" + path);
+      if (!r.ok) throw new Error("AREDL returned " + r.status);
+      return r.json();
+    };
+    const [all, country] = await Promise.all([get("levels"), get("profile/country/" + FINLAND)]);
+    const beaten = new Set(country.records.map(r => r.level.id));
+    if (!beaten.size) throw new Error("No Finnish records received");
+    fiLevels = all.filter(l => l.status !== "Legacy" && l.status !== "Removed" && l.status !== "Pending" && !l.legacy && l.position != null && !beaten.has(l.id))
+      .sort((a, b) => a.position - b.position);
+    renderFi();
+  } catch (e) {
+    console.error(e);
+    $("fiList").innerHTML = `<div class="msg err">Couldn't load from AREDL. Open this tab again to retry.</div>`;
+  } finally { fiLoading = false; }
+}
+function renderFi() {
+  if (!fiLevels) return;
+  const t = $("fiSearch").value.toLowerCase().trim();
+  const f = fiLevels.filter(l => l.name.toLowerCase().includes(t));
+  $("fiCount").textContent = `${fiLevels.length} extreme demons without a Finnish completion`;
+  $("fiList").innerHTML = f.length ? f.map(l => `<div class="fi-item"><div class="level-row tr fi-row" data-id="${l.id}" role="button" tabindex="0" aria-expanded="false" style="animation:none"><div class="rank">${l.position}</div>
+    <div class="level-info"><div class="level-name">${escapeHtml(l.name)}</div><div class="publisher">ID ${l.level_id}</div></div><div class="fi-arrow">▾</div></div>
+    <div class="fi-wrap"><div class="fi-clip"><div class="fi-detail"></div></div></div></div>`).join("") : `<div class="msg">No levels found.</div>`;
+}
+function showFi(on) {
+  fiOpen = on;
+  mainViews().forEach(el => el.style.display = on ? "none" : "");
+  $("fiPanel").style.display = on ? "" : "none";
+  $("fiModeButton").classList.toggle("active", on);
+  $("completedModeButton").classList.toggle("active", !on && currentMode === "completed");
+  $("todoModeButton").classList.toggle("active", !on && currentMode === "todo");
+}
+$("fiModeButton").addEventListener("click", () => { showFi(true); loadFi(); });
+["completedModeButton", "todoModeButton"].forEach(id => $(id).addEventListener("click", () => { if (fiOpen) showFi(false); }));
+$("fiSearch").addEventListener("input", renderFi);
+
+/* dropdown stats, fetched from AREDL when a level is first opened */
+const fiCache = {};
+async function fiStats(id) {
+  const get = async path => {
+    const r = await fetch("https://api.aredl.net/v2/api/aredl/levels/" + path);
+    if (!r.ok) throw new Error("AREDL returned " + r.status);
+    return r.json();
+  };
+  const [d, rec] = await Promise.all([get(id), get(id + "/records").catch(() => null)]);
+  const names = a => (a || []).map(x => x.global_name || x.name).filter(Boolean).join(", ");
+  const day = v => v ? formatDate(String(v).slice(0, 10)) : "";
+  const num = v => v == null ? "" : Math.round(v * 100) / 100;
+  const rows = [
+    ["Position", d.position], ["Points", num(d.points / 10)], ["Victors", rec?.count],
+    ["Publisher", names(d.publisher ? [d.publisher] : [])], ["Creators", names(d.creators)],
+    ["EDEL enjoyment", d.edel_enjoyment == null ? "" : num(d.edel_enjoyment) + (d.is_edel_pending ? " (pending)" : "")],
+    ["GDDL tier", num(d.gddl_tier)], ["NLW tier", d.nlw_tier], ["Tags", names(d.tags)], ["Packs", names(d.packs)],
+    ["Two player", d.two_player ? "Yes" : "No"], ["Level ID", d.level_id], ["Song ID", d.song], ["Description", d.description]
+  ].filter(([, v]) => v != null && v !== "").map(([k, v]) => `<div class="fi-box${k === "Description" || k === "Creators" || k === "Packs" || k === "Tags" ? " wide" : ""}"><span>${k}</span><b>${escapeHtml(String(v))}</b></div>`);
+  (d.verifications || []).forEach(v => {
+    const url = /^https?:\/\//.test(v.video_url || "") && !v.hide_video ? v.video_url.replace(/"/g, "%22") : "";
+    rows.push(`<div class="fi-box"><span>Verified by</span><b>${escapeHtml(v.submitted_by?.global_name)}</b><small>${day(v.achieved_at)} ${url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener">Video</a>` : ""}</small></div>`);
+  });
+  const yt = (d.verifications || []).filter(v => !v.hide_video).map(v => String(v.video_url || "").match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/live\/)([\w-]{11})/)).find(Boolean);
+  return `<div class="fi-grid">${rows.join("")}</div>` + (yt ? `<iframe class="fi-video" src="https://www.youtube.com/embed/${yt[1]}" title="Verification video" allowfullscreen loading="lazy"></iframe>` : "");
+}
+async function toggleFi(row) {
+  const item = row.parentElement, box = item.querySelector(".fi-detail"), open = !item.classList.contains("open");
+  if (open) document.querySelectorAll(".fi-item.open").forEach(o => { o.classList.remove("open"); o.firstElementChild.setAttribute("aria-expanded", false); const v = o.querySelector(".fi-video"); if (v) v.src = v.src; });
+  item.classList.toggle("open", open); row.setAttribute("aria-expanded", open);
+  if (!open) { const v = box.querySelector(".fi-video"); if (v) v.src = v.src; }
+  if (!open) return;
+  const id = row.dataset.id;
+  box.innerHTML = "Loading stats...";
+  try { box.innerHTML = await (fiCache[id] ||= fiStats(id)); }
+  catch (e) { console.error(e); delete fiCache[id]; box.innerHTML = "Couldn't load stats. Close and open to retry."; }
+}
+$("fiList").addEventListener("click", e => { const r = e.target.closest(".fi-row"); if (r) toggleFi(r); });
+$("fiList").addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches(".fi-row")) { e.preventDefault(); toggleFi(e.target); } });
 </script>
 </body>
 </html>
