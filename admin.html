@@ -157,6 +157,21 @@ footer{padding:80px 20px 44px;text-align:center;color:var(--dim);font-size:12px}
 .fi-box b{display:block;margin-top:6px;font-weight:600;overflow-wrap:anywhere}
 .fi-box small{color:var(--muted)}
 .fi-video{width:100%;max-width:780px;aspect-ratio:16/9;margin-top:12px;border:0;border-radius:20px;background:#000;box-shadow:0 30px 70px -20px rgba(0,0,0,.8),0 0 0 1px var(--edge)}
+.fi-filter-row{display:flex;align-items:flex-start;gap:10px;margin-bottom:14px}
+.fi-filter-wrap{position:relative;flex:0 0 auto}
+.fi-filter-button{height:50px;padding:0 20px;white-space:nowrap}
+.fi-filter-button.active{border-color:rgba(80,200,240,.5);background:rgba(60,140,255,.15);color:var(--amber)}
+.fi-tag-menu{display:none;position:absolute;top:58px;right:0;z-index:20;width:min(320px,calc(100vw - 56px));max-height: min(360px,60vh);overflow:auto;padding:14px;border:1px solid var(--edge);border-radius:18px;background:#0b1522;box-shadow:0 18px 50px rgba(0,0,0,.45)}
+.fi-tag-menu.open{display:block}
+.fi-tag-menu-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;color:var(--muted);font-size:12px}
+.fi-tag-clear{padding:5px 10px;font-size:11px}
+.fi-tag-option{display:flex;align-items:center;gap:9px;padding:8px 4px;color:var(--text);font-size:13px;cursor:pointer}
+.fi-tag-option input{width:15px;height:15px;margin:0;accent-color:var(--amber)}
+.fi-active-tags{display:flex;flex-wrap:wrap;gap:6px;margin:-3px 0 14px}
+.fi-active-tag{padding:5px 10px;border:1px solid rgba(80,200,240,.3);border-radius:99px;background:rgba(60,140,255,.12);color:var(--amber);font-size:11px}
+.fi-filter-empty{padding:10px 4px;color:var(--muted);font-size:12px}
+@media(max-width:700px){.fi-filter-row{flex-direction:column}.fi-filter-wrap{width:100%}.fi-filter-button{width:100%}.fi-tag-menu{left:0;right:auto;width:100%}}
+
 @media(max-width:700px){.fi-detail{padding:4px 16px 20px}.fi-grid{grid-template-columns:1fr 1fr}}
 </style>
 </head>
@@ -221,9 +236,17 @@ footer{padding:80px 20px 44px;text-align:center;color:var(--dim);font-size:12px}
   </div>
   <div class="level-list" id="levelList"></div>
   <section id="fiPanel" style="display:none">
-    <div class="controls">
+    <div class="fi-filter-row">
       <div class="search-box"><div class="search-icon">⌕</div><input id="fiSearch" type="text" placeholder="Search unbeaten levels" autocomplete="off" aria-label="Search unbeaten levels"></div>
+      <div class="fi-filter-wrap">
+        <button class="fi-filter-button" id="fiTagButton" type="button" aria-expanded="false">AREDL tags <span id="fiTagCount"></span> ▾</button>
+        <div class="fi-tag-menu" id="fiTagMenu">
+          <div class="fi-tag-menu-head"><span>FILTER BY AREDL TAG</span><button class="fi-tag-clear" id="fiTagClear" type="button">Clear</button></div>
+          <div id="fiTagOptions"></div>
+        </div>
+      </div>
     </div>
+    <div class="fi-active-tags" id="fiActiveTags"></div>
     <p id="fiCount" style="margin:0 0 14px;color:var(--muted)"></p>
     <div class="level-list" id="fiList"></div>
   </section>
@@ -607,8 +630,45 @@ else { const s = document.createElement("script"); s.src = "ashfall.js"; documen
 
 /* ---------- Unbeaten in Finland (AREDL) ---------- */
 let fiLevels = null, fiLoading = false, fiOpen = false;
+let selectedFiTags = new Set();
+let fiTagMap = new Map();
 const FINLAND = 246; // ISO 3166-1 numeric
 const mainViews = () => [document.querySelector("#dashboard .strip"), $("search").closest(".controls"), $("levelList")];
+
+function fiTagName(tag) {
+  if (typeof tag === "string") {
+    const value = tag.trim();
+    return fiTagMap.get(value) || value;
+  }
+  const id = tag?.id || tag?.tag_id || tag?.tag?.id;
+  const name = tag?.global_name || tag?.name || tag?.tag?.global_name || tag?.tag?.name;
+  return String(name || (id ? fiTagMap.get(id) : "") || "").trim();
+}
+function fiTags(level) {
+  const raw = Array.isArray(level.tags) ? level.tags : Array.isArray(level.tag_names) ? level.tag_names : [];
+  return [...new Set(raw.map(fiTagName).filter(Boolean))];
+}
+function allFiTags() {
+  return [...new Set((fiLevels || []).flatMap(fiTags))].sort((a, b) => a.localeCompare(b));
+}
+function renderFiTagOptions() {
+  const tags = allFiTags();
+  $("fiTagOptions").innerHTML = tags.length
+    ? tags.map(tag => `<label class="fi-tag-option"><input type="checkbox" value="${escapeHtml(tag)}" ${selectedFiTags.has(tag) ? "checked" : ""}>${escapeHtml(tag)}</label>`).join("")
+    : `<div class="fi-filter-empty">No AREDL tags were included in the level list.</div>`;
+  $("fiTagCount").textContent = selectedFiTags.size ? `(${selectedFiTags.size})` : "";
+  $("fiTagButton").classList.toggle("active", selectedFiTags.size > 0);
+  $("fiTagOptions").querySelectorAll('input[type="checkbox"]').forEach(input => {
+    input.addEventListener("change", () => {
+      input.checked ? selectedFiTags.add(input.value) : selectedFiTags.delete(input.value);
+      renderFiTagOptions();
+      renderFi();
+    });
+  });
+  $("fiActiveTags").innerHTML = [...selectedFiTags].map(tag =>
+    `<button class="fi-active-tag" type="button" data-tag="${escapeHtml(tag)}">${escapeHtml(tag)} ×</button>`
+  ).join("");
+}
 
 async function loadFi() {
   if (fiLevels || fiLoading) return;
@@ -619,11 +679,17 @@ async function loadFi() {
       if (!r.ok) throw new Error("AREDL returned " + r.status);
       return r.json();
     };
-    const [all, country] = await Promise.all([get("levels"), get("profile/country/" + FINLAND)]);
+    const [all, country, availableTags] = await Promise.all([
+      get("levels"),
+      get("profile/country/" + FINLAND),
+      get("tags")
+    ]);
+    fiTagMap = new Map((availableTags || []).map(tag => [tag.id, tag.name]).filter(([id, name]) => id && name));
     const beaten = new Set(country.records.map(r => r.level.id));
     if (!beaten.size) throw new Error("No Finnish records received");
     fiLevels = all.filter(l => l.status !== "Legacy" && l.status !== "Removed" && l.status !== "Pending" && !l.legacy && l.position != null && !beaten.has(l.id))
       .sort((a, b) => a.position - b.position);
+    renderFiTagOptions();
     renderFi();
   } catch (e) {
     console.error(e);
@@ -633,11 +699,16 @@ async function loadFi() {
 function renderFi() {
   if (!fiLevels) return;
   const t = $("fiSearch").value.toLowerCase().trim();
-  const f = fiLevels.filter(l => l.name.toLowerCase().includes(t));
-  $("fiCount").textContent = `${fiLevels.length} extreme demons without a Finnish completion`;
+  const f = fiLevels.filter(l => {
+    const matchesSearch = l.name.toLowerCase().includes(t);
+    const tags = fiTags(l);
+    const matchesTags = !selectedFiTags.size || [...selectedFiTags].every(tag => tags.includes(tag));
+    return matchesSearch && matchesTags;
+  });
+  $("fiCount").textContent = `${f.length} of ${fiLevels.length} extreme demons without a Finnish completion`;
   $("fiList").innerHTML = f.length ? f.map(l => `<div class="fi-item"><div class="level-row tr fi-row" data-id="${l.id}" role="button" tabindex="0" aria-expanded="false" style="animation:none"><div class="rank">${l.position}</div>
     <div class="level-info"><div class="level-name">${escapeHtml(l.name)}</div><div class="publisher">ID ${l.level_id}</div></div><div class="fi-arrow">▾</div></div>
-    <div class="fi-wrap"><div class="fi-clip"><div class="fi-detail"></div></div></div></div>`).join("") : `<div class="msg">No levels found.</div>`;
+    <div class="fi-wrap"><div class="fi-clip"><div class="fi-detail"></div></div></div></div>`).join("") : `<div class="msg">No levels match your search and selected tags.</div>`;
 }
 function showFi(on) {
   fiOpen = on;
@@ -650,6 +721,28 @@ function showFi(on) {
 $("fiModeButton").addEventListener("click", () => { showFi(true); loadFi(); });
 ["completedModeButton", "todoModeButton"].forEach(id => $(id).addEventListener("click", () => { if (fiOpen) showFi(false); }));
 $("fiSearch").addEventListener("input", renderFi);
+$("fiTagButton").addEventListener("click", () => {
+  const open = $("fiTagMenu").classList.toggle("open");
+  $("fiTagButton").setAttribute("aria-expanded", String(open));
+});
+$("fiTagClear").addEventListener("click", () => {
+  selectedFiTags.clear();
+  renderFiTagOptions();
+  renderFi();
+});
+$("fiActiveTags").addEventListener("click", e => {
+  const button = e.target.closest("[data-tag]");
+  if (!button) return;
+  selectedFiTags.delete(button.dataset.tag);
+  renderFiTagOptions();
+  renderFi();
+});
+document.addEventListener("click", e => {
+  if (!e.target.closest(".fi-filter-wrap")) {
+    $("fiTagMenu").classList.remove("open");
+    $("fiTagButton").setAttribute("aria-expanded", "false");
+  }
+});
 
 /* dropdown stats, fetched from AREDL when a level is first opened */
 const fiCache = {};
