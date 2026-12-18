@@ -85,6 +85,23 @@ body::before{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;ba
 .graph-tooltip strong{display:block;font-weight:600;margin-bottom:2px}
 .graph-tooltip span{color:var(--muted)}
 .hardest{display:flex;flex-direction:column;overflow:hidden;background:radial-gradient(120% 80% at 100% 0%,rgba(60,140,255,.2),transparent 60%),var(--glass)}
+.hardest{position:relative;--a1:94,210,230;--rx:0deg;--ry:0deg;--tx:0px;--ty:0px;transition:transform .35s var(--e),box-shadow .35s var(--e);will-change:transform}
+.hardest.tilting{transition:transform .08s linear,box-shadow .35s var(--e)}
+.hardest>*{position:relative;z-index:2}
+.hardest>.hbg,.hardest>.hshade{position:absolute;inset:0;pointer-events:none;display:none;border-radius:inherit;overflow:hidden}
+.hardest.has-img>.hbg,.hardest.has-img>.hshade{display:block}
+.hardest.has-img{transform:perspective(900px) rotateX(var(--rx)) rotateY(var(--ry));min-height:340px;border-color:rgba(255,255,255,.14);box-shadow:0 24px 60px -24px rgba(0,0,0,.8),0 0 0 1px rgba(var(--a1),.12)}
+.hardest>.hbg{z-index:0}
+.hardest>.hbg::before{content:"";position:absolute;inset:-5%;background:var(--himg) center/cover;transform:translate(var(--tx),var(--ty)) scale(1.06);transition:transform .35s var(--e)}
+.hardest.tilting>.hbg::before{transition:transform .08s linear}
+.hardest>.hshade{z-index:1;background:linear-gradient(180deg,rgba(6,11,19,.35) 0%,transparent 28%,transparent 55%,rgba(6,11,19,.45) 100%)}
+.hardest.has-img .hpanel{margin-top:auto;padding:16px 18px 14px;border-radius:18px;background:rgba(8,14,24,.5);border:1px solid rgba(255,255,255,.13);
+  -webkit-backdrop-filter:blur(16px) saturate(1.4);backdrop-filter:blur(16px) saturate(1.4);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 10px 30px -10px rgba(0,0,0,.6);transform:translate(calc(var(--tx) * -.5),calc(var(--ty) * -.5));transition:transform .35s var(--e)}
+.hardest.has-img .hpanel h3{margin-top:0}
+.hardest.has-img>.lbl{align-self:flex-start;padding:6px 12px;border-radius:999px;background:rgba(8,14,24,.5);border:1px solid rgba(255,255,255,.13);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+.hardest.has-img>.lbl::before{background:rgb(var(--a1));box-shadow:0 0 12px rgb(var(--a1))}
+.hardest.has-img .hpanel .lbl{color:var(--muted)}
+.hpanel>p{color:var(--muted)}
 .hardest .lbl{margin:0;display:flex;align-items:center;gap:8px}
 .hardest .lbl::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ember);box-shadow:0 0 12px var(--ember)}
 .hardest h3{font:600 clamp(28px,3.2vw,38px)/1.05 var(--serif);letter-spacing:-.04em;margin:22px 0 8px;overflow-wrap:anywhere}
@@ -207,8 +224,10 @@ footer{padding:80px 20px 44px;text-align:center;color:var(--dim);font-size:12px}
       <div class="graph-container"><canvas id="progressionGraph"></canvas><div id="graphTooltip" class="graph-tooltip"></div></div>
       <div class="ghint" id="ghint">Ctrl + scroll to zoom · drag to pan · double-click to reset</div>
     </div></div>
-    <div class="card glow hardest">
+    <div class="card glow hardest" id="hardestCard">
+      <div class="hbg"></div><div class="hshade"></div>
       <div class="lbl">Current hardest</div>
+      <div class="hpanel">
       <h3 id="featuredLevel">-</h3>
       <p id="featuredPublisher">-</p>
       <div class="hmeta">
@@ -217,9 +236,21 @@ footer{padding:80px 20px 44px;text-align:center;color:var(--dim);font-size:12px}
         <div><b id="featuredEnjoyment">-</b><small>enjoyment</small></div>
       </div>
       <div class="lbl" style="margin-top:22px;color:var(--dim)">Easiest: <span id="easiestLevel" style="color:var(--muted)">-</span></div>
+      </div>
     </div>
   </section>
   <section class="hl" id="hl"></section>
+
+  <div class="card glow" id="tmCard" style="display:none;margin-bottom:18px;padding:18px 22px">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <div class="lbl" style="margin:0">⏳ Time machine</div>
+      <input type="date" id="tmDate" aria-label="Pick a date" style="background:transparent;color:var(--text);border:1px solid var(--edge);border-radius:8px;padding:6px 10px;font:inherit;color-scheme:dark">
+      <button class="gbtn" id="tmNow" title="Back to today" style="width:auto;padding:0 12px">Now</button>
+      <div id="tmLabel" style="margin-left:auto;color:var(--muted);font-size:13px">Showing today's list</div>
+    </div>
+    <input type="range" id="tm" min="0" max="0" value="0" step="1" style="width:100%;margin-top:14px;accent-color:#22d3ee" aria-label="Time machine slider">
+    <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:4px"><span id="tmMin"></span><span>Today</span></div>
+  </div>
 
   <div class="list-head"><h2>Completed levels</h2><p id="levelCount">0 levels</p></div>
   <div class="search-controls">
@@ -254,7 +285,7 @@ const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-let levels = [], graphPoints = [], G = null, moving = false;
+let levels = [], allLevels = [], graphPoints = [], G = null, moving = false, noAnim = false, tmStart = null;
 
 /* ---------- ambient details ---------- */
 document.addEventListener("pointermove", e => {
@@ -333,7 +364,9 @@ async function loadLevels() {
   graphPoints = [...levels].sort((a, b) => a._d - b._d).map((level, i) => ({ date: level._d, count: i + 1, level }));
   [...new Set(levels.map(l => l.publisher))].sort((a, b) => a.localeCompare(b))
     .forEach(p => $("publisherFilter").add(new Option(p, p)));
+  allLevels = levels.slice();
   await Promise.all([loadAredl(), loadPacks()]);
+  setupTimeMachine();
   updateStats(); updateLevelList(); animateGraph();
 }
 
@@ -568,9 +601,105 @@ function toggleLevel(level) {
   setOpen(level, !level.classList.contains("open"));
 }
 
+/* ---------- HARDEST CARD BACKGROUND ----------
+   HARDEST_IMAGES: image per level (name must match exactly).
+   HOLO_COLORS: accent colors (glow + border) per level.
+   Available colors: red, orange, yellow, blue, cyan, white (leave a level out = all colors). */
+const HARDEST_IMAGES = {
+  "Acu": "images/acu.png",
+  "Falling Up": "images/fallingup.png",
+  "NecropoliX": "images/necropolix.png",
+  "AcropoliX": "images/acropolix.png",
+  "Stalemate Redux": "images/stalemateredux.png",
+  "Arctic Lights": "images/arcticlights.png",
+  "kowareta": "images/kowareta.png",
+  "SARY NEVER CLEAR": "images/saryneverclear.png",
+  "SUPERHATEMEWORLD": "images/superhatemeworld.png",
+  "Ringy Paracosm": "images/ringyparacosm.png",
+  "Tartarus": "images/tartarus.png"
+};
+const HOLO_COLORS = {   // accent colors per level: 1st = main glow/border, 2nd = secondary glow
+  "Tartarus": ["red", "orange"],
+  "Ringy Paracosm": ["blue", "white"],
+  "SUPERHATEMEWORLD": ["red", "orange"],
+  "SARY NEVER CLEAR": ["cyan", "white"],
+  "kowareta": ["blue", "cyan"],
+  "Arctic Lights": ["cyan", "blue"],
+  "Stalemate Redux": ["red", "orange"],
+  "AcropoliX": ["red", "white"],
+  "NecropoliX": ["red", "orange"],
+  "Acu": ["blue", "yellow"]
+  // "Falling Up": default
+};
+const HOLO_RGB = { red: "255,50,60", orange: "255,165,0", yellow: "255,225,60", blue: "70,120,255", cyan: "40,230,255", white: "235,245,255" };
+function ytThumb(url) {
+  const e = getYoutubeEmbed(url), id = e && e.split("/embed/")[1];
+  return id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : "";
+}
+function setHardestBg(l) {
+  const img = HARDEST_IMAGES[l.name] || ytThumb(l.video), c = $("hardestCard");
+  if (img) c.style.setProperty("--himg", `url("${img}")`); else c.style.removeProperty("--himg");
+  c.classList.toggle("has-img", !!img);
+  const cols = (HOLO_COLORS[l.name] || []).filter(x => HOLO_RGB[x]);
+  const set = (k, v) => v ? c.style.setProperty(k, v) : c.style.removeProperty(k);
+  set("--a1", cols.length ? HOLO_RGB[cols[0]] : "");
+}
+(() => {
+  const c = $("hardestCard");
+  if (reduced) return;
+  c.addEventListener("pointermove", e => {
+    const r = c.getBoundingClientRect(), px = (e.clientX - r.left) / r.width - .5, py = (e.clientY - r.top) / r.height - .5;
+    c.classList.add("tilting");
+    c.style.setProperty("--rx", (-py * 21).toFixed(2) + "deg"); c.style.setProperty("--ry", (px * 27).toFixed(2) + "deg");
+    c.style.setProperty("--tx", (-px * 48).toFixed(1) + "px"); c.style.setProperty("--ty", (-py * 32).toFixed(1) + "px");
+  });
+  c.addEventListener("pointerleave", () => {
+    c.classList.remove("tilting");
+    ["--rx", "--ry"].forEach(k => c.style.setProperty(k, "0deg")); ["--tx", "--ty"].forEach(k => c.style.setProperty(k, "0px"));
+  });
+})();
+
+/* ---------- TIME MACHINE ---------- */
+const isoLocal = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+function setupTimeMachine() {
+  if (!allLevels.length) return;
+  tmStart = new Date(Math.min(...allLevels.map(l => +l._d)));
+  const inp = $("tmDate"), sl = $("tm"), today = isoLocal(new Date());
+  const t = new Date(); t.setHours(0, 0, 0, 0);
+  const max = Math.max(1, Math.round((t - tmStart) / DAY));
+  const dayDate = n => { const d = new Date(tmStart); d.setDate(d.getDate() + n); return d; };
+  inp.min = isoLocal(tmStart); inp.max = today; inp.value = today;
+  sl.max = max; sl.value = max;
+  $("tmMin").textContent = tmStart.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  $("tmCard").style.display = "";
+  const show = (date, fromSlider) => {            // keep slider + date picker in sync
+    const live = !date || isoLocal(date) >= today;
+    if (!fromSlider) sl.value = live ? max : Math.round((date - tmStart) / DAY);
+    inp.value = live ? today : isoLocal(date);
+    applyTime(live ? null : date);
+  };
+  sl.addEventListener("input", () => show(+sl.value >= max ? null : dayDate(+sl.value), true));
+  inp.addEventListener("change", () => {
+    if (!inp.value) return show(null);
+    if (inp.value < inp.min) inp.value = inp.min;
+    show(new Date(inp.value + "T00:00:00"));
+  });
+  $("tmNow").onclick = () => show(null);
+}
+function applyTime(date) {
+  const cut = date ? +date : Infinity;
+  levels = allLevels.filter(l => +l._d <= cut);
+  graphPoints = [...levels].sort((a, b) => a._d - b._d).map((level, i) => ({ date: level._d, count: i + 1, level }));
+  $("tmLabel").textContent = date
+    ? `${levels.length} ${levels.length === 1 ? "level" : "levels"} on ${date.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}`
+    : "Showing today's list";
+  noAnim = true; updateStats(); noAnim = false;
+  updateLevelList(); drawProgressionGraph(1);
+}
+
 /* ---------- STATS ---------- */
 function countUp(el, to, fmt = v => v) {
-  if (reduced || !to) { el.textContent = fmt(to); return; }
+  if (reduced || noAnim || !to) { el.textContent = fmt(to); return; }
   const t0 = performance.now();
   const step = t => { const p = Math.min((t - t0) / 1600, 1); el.textContent = fmt(Math.round(to * (1 - Math.pow(1 - p, 4)))); if (p < 1) requestAnimationFrame(step); };
   requestAnimationFrame(step);
@@ -587,6 +716,7 @@ function updateStats() {
   const h = levels[0];
   $("easiestLevel").textContent = levels[n - 1].name;
   $("featuredLevel").textContent = h.name;
+  setHardestBg(h);
   $("featuredPublisher").textContent = `by ${h.publisher}`;
   $("featuredAttempts").textContent = h.attempts.toLocaleString();
   $("featuredDeath").textContent = h.furthestDeath;
